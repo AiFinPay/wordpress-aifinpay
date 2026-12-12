@@ -4,7 +4,7 @@ Tags: ai, crawlers, paywall, http 402, agents
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.7.0
+Stable tag: 0.7.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -110,6 +110,9 @@ Terms: https://aifinpay.io/terms — Privacy: https://aifinpay.io/privacy
 The pages this plugin serves to agents (the HTTP 402 body, `/llms.txt`) name further AiFinPay addresses, for the agent to use. Your server does not contact them.
 
 == Changelog ==
+
+= 0.7.1 =
+* The HTTP 402 now shows an agent how to ask for a price that AiFinPay will answer: the request carries `quote_authorization`, signed by the paying wallet, and the batch is paid by sending the quote's `settlement_call` as returned. Before, an agent that followed the 402 word for word could not get a price for an EVM payment. The steps are now the same as in AiFinPay's own 402 and @aifinpay/gate 0.17.1.
 
 = 0.7.0 =
 * While the site is connected, the plugin sends AiFinPay a short traffic summary every five minutes: how many requests readers and AI agents made, how they were answered, which agent companies, the first part of the address and, if your CDN supplies them in a header you name, country and network number. Never an IP address, a full address or a User-Agent. To stop it, untick **Send traffic summaries to AiFinPay**.
