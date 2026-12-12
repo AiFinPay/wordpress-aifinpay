@@ -72,7 +72,7 @@ AIFINPAY_WP_ROOT=.local/test/web php vendor/bin/phpunit --testsuite wordpress
 node scripts/check-gate-parity.mjs
 ```
 
-Both check `@aifinpay/gate` 0.11.0 from npm; for an unpublished build set `GATE_DIST=<sdk>/gate/dist`. With a gate that has `about` (0.13.0), the parity check also replays its `pageAbout` and the place of `about` in the 402.
+Both check `@aifinpay/gate` 0.17.1 from npm; for an unpublished build set `GATE_DIST=<sdk>/gate/dist`. With a gate that has `about` (0.13.0), the parity check also replays its `pageAbout` and the place of `about` in the 402.
 
 ```bash
 node tests/e2e/run.mjs sqlite
