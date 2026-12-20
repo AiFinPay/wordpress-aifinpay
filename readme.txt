@@ -2,9 +2,9 @@
 Contributors: aifinpay
 Tags: ai, crawlers, paywall, http 402, agents
 Requires at least: 6.5
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.7.1
+Stable tag: 0.8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -77,6 +77,15 @@ In Enforce the REST API and the feed show the same posts as your pages, so they 
 
 An agent prepays at least $0.02 at a time. The batch is counted in units of $0.0005, so the same $0.02 pays for 40 Standard, 10 Complex or 4 Premium requests: a batch bought at a lower price never pays a dearer request at its own price.
 
+= What are "Standard x402 buyers"? =
+
+Agents with any x402 client, not only AiFinPay's. Turn the setting on and, in Enforce, the 402 on your pages and feeds also offers one request at the page's price. The REST API keeps to receipts.
+
+* **Token:** a US-dollar stablecoin with 6 decimals that supports EIP-3009, such as USDC. The price is sent in millionths of a dollar, so a token with 18 decimals would sell your pages for almost nothing.
+* **Network:** the one you enter is the one that is paid on. The test or live mode of your site in AiFinPay does not change it: use a test network until you are ready to take real money.
+* **Facilitator:** the service that checks and settles the payment. You choose it and have your own terms with it. If it needs an API key, add the header with the `aifinpay_x402_facilitator_headers` filter.
+* **When something fails:** the payment is settled before the page is sent. If the facilitator settles but its answer is lost, or your database fails right then, the buyer has paid and did not get the page. Refunds are between you and the buyer.
+
 = What do I need for "Strict"? =
 
 A Cloudflare account (the free plan is enough). Create a Turnstile widget for your site's domain in managed mode, then paste its site key and secret key under **Who reads for free**. The plugin generates its own reader key. Until both keys are saved the setting acts as **Everyone pays**: protected paths are never free by mistake, and the settings page says so.
@@ -104,12 +113,18 @@ This plugin connects to the AiFinPay API at `https://api.aifinpay.io`, operated 
 * **Traffic summaries, unless you untick Send traffic summaries to AiFinPay:** once connected, every five minutes, counts of the requests the plugin answered (readers and AI agents, how they were answered, agent company, the first part of the path, and country and network number from headers you name) are sent to `POST /v1/merchants/{id}/gate-traffic`. Never an IP address, full URL, User-Agent or page content.
 * **Which plugin is asking:** every request above that carries your API secret also sends the plugin's name and version, the mode and who reads for free, in the `User-Agent` and `AIFP-Gate` headers.
 * **Agent requests, only if you tick Report to AiFinPay:** per AI-agent request on a protected path, the operator, agent class, path pattern and time are sent to `POST /v1/merchants/{id}/gate-events`. Never the User-Agent, IP address, full URL or page content. Readers are not reported.
+* **Your x402 facilitator, only if you turn on Standard x402 buyers:** when an agent sends a standard x402 payment for a protected page, the signed payment, which names the paying wallet and can name the page address, and the price are sent to the facilitator address you entered, at `/verify` and then `/settle`. That service is chosen by you and run by its own operator under its own terms and privacy policy. Nothing is sent to it otherwise.
 
 Terms: https://aifinpay.io/terms — Privacy: https://aifinpay.io/privacy
 
 The pages this plugin serves to agents (the HTTP 402 body, `/llms.txt`) name further AiFinPay addresses, for the agent to use. Your server does not contact them.
 
 == Changelog ==
+
+= 0.8.0 =
+* New, off by default: Standard x402 buyers. In Enforce, the HTTP 402 can also carry a standard x402 offer for one request, so an agent with any x402 client pays without an AiFinPay account. You name your wallet, the network, the token and the facilitator that settles it. The payment is settled before the page is sent, and one payment opens one request.
+* These payments go straight to your wallet through your facilitator. AiFinPay takes no fee on them and gets no payment details; its traffic counts include the requests they paid for. Receipts work as before, and a receipt is used first when a request carries both.
+* With the setting off, nothing changes.
 
 = 0.7.1 =
 * The HTTP 402 now shows an agent how to ask for a price that AiFinPay will answer: the request carries `quote_authorization`, signed by the paying wallet, and the batch is paid by sending the quote's `settlement_call` as returned. Before, an agent that followed the 402 word for word could not get a price for an EVM payment. The steps are now the same as in AiFinPay's own 402 and @aifinpay/gate 0.17.1.

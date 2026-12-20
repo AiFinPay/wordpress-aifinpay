@@ -149,6 +149,14 @@ final class Admin {
 				$notices[] = [ 'error', __( 'Turnstile secret key not saved: it is not a valid key.', 'aifinpay' ) ];
 			}
 		}
+		foreach ( Settings::X402_FIELDS as $key ) {
+			$next[ $key ] = isset( $_POST[ $key ] ) ? trim( sanitize_text_field( wp_unslash( $_POST[ $key ] ) ) ) : $before[ $key ];
+		}
+		$next['x402_enabled'] = ! empty( $_POST['x402_enabled'] );
+		if ( $next['x402_enabled'] && null === Settings::x402( $next ) ) {
+			$next['x402_enabled'] = false;
+			$notices[]            = [ 'error', __( 'Standard x402 buyers were not turned on: fill in a wallet address, a network like eip155:8453, a dollar token with 6 decimals, its name and version, and an https facilitator address.', 'aifinpay' ) ];
+		}
 		$about = isset( $_POST['about_pages'] ) ? sanitize_key( wp_unslash( $_POST['about_pages'] ) ) : $before['about_pages'];
 		if ( in_array( $about, About::SETTINGS, true ) ) {
 			$next['about_pages'] = $about;
@@ -277,6 +285,10 @@ final class Admin {
 				$report .= ' — ' . __( 'AiFinPay rejected the credential: connect again with a new code.', 'aifinpay' );
 			}
 			$rows[ __( 'Reporting', 'aifinpay' ) ] = $report;
+		}
+		if ( $settings['x402_enabled'] ) {
+			/* translators: %s: a network ID such as eip155:8453. */
+			$rows[ __( 'Standard x402 buyers', 'aifinpay' ) ] = sprintf( __( 'Paid on %s, also when this is a test site', 'aifinpay' ), $settings['x402_network'] );
 		}
 		$caches = CacheCompat::active();
 		if ( $caches ) {
@@ -495,6 +507,25 @@ final class Admin {
 							);
 							?>
 							</p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Standard x402 buyers', 'aifinpay' ); ?></th>
+						<td>
+							<label style="display:block"><input type="checkbox" name="x402_enabled" value="1" <?php checked( $settings['x402_enabled'] ); ?>> <?php esc_html_e( 'Also take payments from any x402 client, per request, straight to your wallet', 'aifinpay' ); ?></label>
+							<?php
+							foreach ( [
+								'x402_pay_to'        => [ __( 'Your wallet address', 'aifinpay' ), '0x…' ],
+								'x402_network'       => [ __( 'Network', 'aifinpay' ), 'eip155:8453' ],
+								'x402_asset'         => [ __( 'Token address, 6 decimals', 'aifinpay' ), '0x…' ],
+								'x402_asset_name'    => [ __( 'Token name', 'aifinpay' ), 'USD Coin' ],
+								'x402_asset_version' => [ __( 'Token version', 'aifinpay' ), '2' ],
+								'x402_facilitator'   => [ __( 'Facilitator address', 'aifinpay' ), 'https://…' ],
+							] as $aifinpay_key => [ $aifinpay_label, $aifinpay_hint ] ) :
+								?>
+								<label style="display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;margin-top:6px"><span style="width:15em"><?php echo esc_html( $aifinpay_label ); ?></span><input type="text" name="<?php echo esc_attr( $aifinpay_key ); ?>" class="code" style="width:28em;max-width:100%" autocomplete="off" spellcheck="false" maxlength="200" placeholder="<?php echo esc_attr( $aifinpay_hint ); ?>" value="<?php echo esc_attr( $settings[ $aifinpay_key ] ); ?>"></label>
+							<?php endforeach; ?>
+							<p class="description"><?php esc_html_e( 'On pages and feeds, in Enforce. AiFinPay takes no fee and gets no payment details, only the count of paid requests.', 'aifinpay' ); ?></p>
 						</td>
 					</tr>
 					<tr>

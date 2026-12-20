@@ -23,7 +23,7 @@ final class FrontGate {
 
 	public static function currentRequest(): Request {
 		$headers = [];
-		foreach ( [ 'HTTP_USER_AGENT' => 'user-agent', 'HTTP_AIFP_RECEIPT' => 'aifp-receipt', 'HTTP_AIFP_AGENT_ID' => 'aifp-agent-id', 'HTTP_COOKIE' => 'cookie', 'HTTP_ACCEPT' => 'accept' ] as $key => $name ) {
+		foreach ( [ 'HTTP_USER_AGENT' => 'user-agent', 'HTTP_AIFP_RECEIPT' => 'aifp-receipt', 'HTTP_AIFP_AGENT_ID' => 'aifp-agent-id', 'HTTP_PAYMENT_SIGNATURE' => 'payment-signature', 'HTTP_COOKIE' => 'cookie', 'HTTP_ACCEPT' => 'accept' ] as $key => $name ) {
 			if ( isset( $_SERVER[ $key ] ) ) {
 				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Compared and parsed, never stored or printed; sanitizing would change a signed token.
 				$headers[ $name ] = (string) wp_unslash( $_SERVER[ $key ] );
@@ -176,7 +176,7 @@ final class FrontGate {
 		try {
 			$merchant = Connection::merchantId();
 			$charging = $reader ? MerchantRecord::charging( '', null ) : MerchantRecord::charging( $merchant, RecordStore::get() );
-			$gate     = new ReceiptGate( new WpKeySet(), new WpdbMeter(), Api::origin(), uses: new WpdbUseLog() );
+			$gate     = self::gate( $settings );
 			$decision = $gate->enforce( $request, $merchant, $charging, $rule, $path, $tier, time() );
 		} catch ( \Throwable ) {
 			$decision = [ 'status' => 503, 'body' => [ 'error' => 'payment_service_unavailable' ], 'headers' => [], 'event' => null, 'outcome' => 'refused', 'units' => 0 ];
@@ -206,13 +206,13 @@ final class FrontGate {
 		}
 		try {
 			$merchant = Connection::merchantId();
-			$gate     = new ReceiptGate( new WpKeySet(), new WpdbMeter(), Api::origin(), uses: new WpdbUseLog() );
+			$gate     = self::gate( $settings );
 			$decision = $gate->charge( $request, $merchant, MerchantRecord::charging( $merchant, RecordStore::get() ), $rule, $path, $tier, time() );
 		} catch ( \Throwable ) {
 			$decision = [ 'status' => 503, 'body' => [ 'error' => 'payment_service_unavailable' ], 'headers' => [], 'event' => null, 'outcome' => 'refused', 'units' => 0 ];
 		}
 		// A browser that has not passed the check yet is not counted as an agent.
-		if ( 'human' !== ( $decision['event']['ua_class'] ?? null ) ) {
+		if ( 200 === $decision['status'] || 'human' !== ( $decision['event']['ua_class'] ?? null ) ) {
 			self::observe( $decision, $rule, $settings );
 		}
 		self::count( $request, Traffic::outcome( $decision ), $decision['event'], $settings );
@@ -259,13 +259,20 @@ final class FrontGate {
 		$merchant = Connection::merchantId();
 		// Only a presented receipt reads the record or the keys: observing costs no request otherwise.
 		$network  = ! $reader && '' !== (string) $request->header( 'AIFP-Receipt' ) && '' !== $merchant ? ( RecordStore::get()['network_mode'] ?? null ) : null;
-		$gate     = new ReceiptGate( new WpKeySet(), new WpdbMeter(), Api::origin(), uses: new WpdbUseLog() );
+		$gate     = self::gate( $settings );
 		$decision = $gate->shadow( $request, $merchant, $network, $rule, $path, $tier, time() );
 		foreach ( $decision['headers'] as $name => $value ) {
 			header( $name . ': ' . $value );
 		}
 		self::observe( $decision, $rule, $settings );
 		self::count( $request, Traffic::outcome( $decision ), $decision['event'], $settings );
+	}
+
+	private static function gate( array $settings ): ReceiptGate {
+		// No offer where WordPress may still answer without the content: a REST route not matched yet, a post behind its password.
+		$unsure = ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( is_singular() && post_password_required() );
+		$x402   = $unsure ? null : Settings::x402( $settings );
+		return new ReceiptGate( new WpKeySet(), new WpdbMeter(), Api::origin(), uses: new WpdbUseLog(), x402: $x402, facilitator: null === $x402 ? null : new WpFacilitator( Settings::facilitator( $settings ) ) );
 	}
 
 	/** For the traffic summary, written after the response; nothing here may change the answer. */
