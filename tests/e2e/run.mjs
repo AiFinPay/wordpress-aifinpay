@@ -48,7 +48,7 @@ const mint = (patch = {}, key = privateKey) => {
 };
 const state = {
   record: { merchant_id: MERCHANT, name: 'E2E site', network_mode: 'test', site_url: `${base}/`, site_verified: false },
-  recordDown: false, jwksDown: false, codeUsed: false, resources: new Map(), events: [], calls: [], ingest: null, traffic: [],
+  x402: { down: false, used: new Set(), seen: [] }, recordDown: false, jwksDown: false, codeUsed: false, resources: new Map(), events: [], calls: [], ingest: null, traffic: [],
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const api = createServer(async (req, res) => {
@@ -100,6 +100,17 @@ const api = createServer(async (req, res) => {
     const p = JSON.parse(raw);
     const w = { standard: 1, complex: 4, premium: 10 }[p.quote.tier];
     return json(200, { receipt: mint({ resource: p.quote.resource, scope: p.quote.scope, tier: p.quote.tier, payer: p.quote.payer, sub: p.quote.payer, unit_quota: p.quote.requests * w, quote_id: p.quote.quote_id }) });
+  }
+  // A stand-in x402 facilitator: no chain, no money; one nonce settles once.
+  if (req.url === '/x402/verify' || req.url === '/x402/settle') {
+    if (state.x402.down) return json(503, {});
+    const b = JSON.parse(raw);
+    state.x402.seen.push([req.url.slice(6), b]);
+    const nonce = b.paymentPayload.payload.authorization.nonce;
+    if (req.url === '/x402/verify') return json(200, state.x402.used.has(nonce) ? { isValid: false, invalidReason: 'nonce_used' } : { isValid: true, payer: AGENT });
+    if (state.x402.used.has(nonce)) return json(200, { success: false, errorReason: 'nonce_used', transaction: '', network: b.paymentRequirements.network });
+    state.x402.used.add(nonce);
+    return json(200, { success: true, transaction: '0x' + randomBytes(32).toString('hex'), network: b.paymentRequirements.network, payer: AGENT });
   }
   json(404, { error: 'not_found' });
 });
@@ -195,6 +206,7 @@ const { createGate, matchResource, buildDiscoveryDocument, MemoryStore } = await
 execFileSync(join(root, 'scripts/setup-wp.sh'), db === 'mysql' ? [name, String(PORT), 'mysql', DBHOST] : [name, String(PORT), 'sqlite'], { stdio: 'inherit' });
 const zip = execFileSync(join(root, 'scripts/build-zip.sh'), { encoding: 'utf8' }).trim();
 await wp('config', 'set', 'AIFINPAY_TEST_API_ORIGIN', apiBase, '--quiet');
+await wp('config', 'set', 'AIFINPAY_TEST_X402_FACILITATOR', `${apiBase}/x402`, '--quiet');
 await wp('config', 'set', 'DISABLE_WP_CRON', 'true', '--raw', '--quiet');
 // wp-cli on a newer PHP can print deprecation lines before a --porcelain id.
 const idOf = (out) => out.split('\n').pop().trim();
@@ -723,6 +735,109 @@ try {
     const byKind = Object.fromEntries(state.events.map((e) => [e.kind, e]));
     assert.deepEqual([byKind['402'].operator, byKind['402'].verified], ['openai', false]);
     assert.deepEqual([byKind.serve.operator, byKind.serve.ua_class, byKind.serve.verified], ['aifinpay', 'aifp_agent', true]);
+  });
+
+  // ── Standard x402 buyers ─────────────────────────────────────────────────
+  const X402 = { x402_enabled: '1', x402_pay_to: '0x00000000000000000000000000000000000000A1', x402_network: 'eip155:84532', x402_asset: '0x00000000000000000000000000000000000000B2', x402_asset_name: 'Test USD', x402_asset_version: '2', x402_facilitator: 'https://facilitator.example' };
+  const offer = (r) => JSON.parse(Buffer.from(r.headers['payment-required'], 'base64').toString());
+  const signedFor = (o, change = {}) => Buffer.from(JSON.stringify({ x402Version: 2, resource: o.resource, accepted: { ...o.accepts[0], ...change }, payload: { signature: '0xsigned', authorization: { from: AGENT, nonce: '0x' + randomBytes(32).toString('hex') } } })).toString('base64');
+  await check('x402', 'off by default: the 402 carries no x402 offer and a payment header changes nothing', async () => {
+    const r = await get('/docs/a/', GPTBOT, { 'PAYMENT-SIGNATURE': 'e30=' });
+    assert.equal(r.status, 402);
+    assert.equal(r.headers['payment-required'], undefined);
+  });
+  await check('x402', 'an incomplete form is not turned on, and says what is missing', async () => {
+    const out = await submit({ ...X402, x402_pay_to: 'my wallet' });
+    assert.match(errors(out), /Standard x402 buyers were not turned on/);
+    assert.equal(out.stored.x402_enabled, false);
+    assert.equal((await get('/docs/a/', GPTBOT)).headers['payment-required'], undefined);
+  });
+  await check('x402', 'turned on, the 402 keeps its body and adds one call at the page price', async () => {
+    const before = await get('/docs/a/', GPTBOT);
+    const out = await submit(X402);
+    assert.equal(errors(out), '');
+    assert.match(out.page, /name="x402_enabled" value="1"\s+checked/);
+    const r = await get('/docs/a/', GPTBOT);
+    assert.equal(r.status, 402);
+    assert.equal(r.body, before.body);
+    uncacheable(r);
+    const o = offer(r);
+    assert.equal(o.x402Version, 2);
+    assert.equal(o.resource.url, `${base}/docs/a`);
+    assert.deepEqual(o.accepts, [{ scheme: 'exact', network: X402.x402_network, asset: X402.x402_asset, amount: String(JSON.parse(r.body).unit_weight * 500), payTo: X402.x402_pay_to, maxTimeoutSeconds: 60, extra: { name: 'Test USD', version: '2' } }]);
+  });
+  await check('x402', 'a signed payment is verified, settled, then the page is served once', async () => {
+    const r402 = await get('/docs/a/', GPTBOT);
+    const signed = signedFor(offer(r402));
+    state.x402.seen = [];
+    const r = await get('/docs/a/', GPTBOT, { 'PAYMENT-SIGNATURE': signed });
+    assert.equal(r.status, 200, r.body.slice(0, 200));
+    assert.match(r.body, new RegExp(MARK));
+    uncacheable(r);
+    assert.deepEqual(state.x402.seen.map(([step]) => step), ['verify', 'settle']);
+    assert.deepEqual(state.x402.seen[1][1].paymentRequirements, offer(r402).accepts[0]);
+    const done = JSON.parse(Buffer.from(r.headers['payment-response'], 'base64').toString());
+    assert.equal(done.success, true);
+    assert.match(done.transaction, /^0x[0-9a-f]{64}$/);
+    const again = await get('/docs/a/', GPTBOT, { 'PAYMENT-SIGNATURE': signed });
+    assert.equal(again.status, 402);
+    assert.doesNotMatch(again.body, new RegExp(MARK));
+    assert.match(JSON.parse(again.body).detail, /nonce_used/);
+  });
+  await check('x402', 'a payment for another price or wallet never reaches the facilitator', async () => {
+    const o = offer(await get('/docs/a/', GPTBOT));
+    state.x402.seen = [];
+    for (const change of [{ amount: '1' }, { payTo: AGENT }, { network: 'eip155:1' }]) {
+      const r = await get('/docs/a/', GPTBOT, { 'PAYMENT-SIGNATURE': signedFor(o, change) });
+      assert.equal(r.status, 402, JSON.stringify(change));
+      assert.doesNotMatch(r.body, new RegExp(MARK));
+    }
+    assert.equal(state.x402.seen.length, 0);
+  });
+  await check('x402', 'nothing is sold where the answer may be empty: REST, HEAD, a post behind its password', async () => {
+    const o = offer(await get('/docs/a/', GPTBOT));
+    const header = { 'PAYMENT-SIGNATURE': signedFor(o) };
+    state.x402.seen = [];
+    for (const path of ['/wp-json/wp/v2/pages', '/wp-json/wp/v2/posts/999999']) {
+      const r = await get(path, GPTBOT, header);
+      assert.equal(r.status, 402, path);
+      assert.equal(r.headers['payment-required'], undefined, path);
+    }
+    const head = await http('HEAD', '/docs/a/', { 'User-Agent': GPTBOT, ...header });
+    assert.equal(head.status, 402);
+    const locked = idOf(await wp('post', 'create', '--post_type=page', '--post_title=Locked', '--post_name=locked', `--post_parent=${docs}`, '--post_status=publish', '--post_password=opensesame', `--post_content=${MARK} locked`, '--porcelain'));
+    const r = await get('/docs/locked/', GPTBOT, header);
+    await wp('post', 'delete', locked, '--force');
+    assert.equal(r.status, 402);
+    assert.equal(r.headers['payment-required'], undefined);
+    assert.equal(state.x402.seen.length, 0);
+  });
+  await check('x402', 'the feed is sold like a page', async () => {
+    const o = offer(await get('/feed/', GPTBOT));
+    const r = await get('/feed/', GPTBOT, { 'PAYMENT-SIGNATURE': signedFor(o) });
+    assert.equal(r.status, 200, r.body.slice(0, 200));
+    assert.match(r.body, /<rss/);
+  });
+  await check('x402', 'a facilitator that does not answer opens nothing', async () => {
+    const o = offer(await get('/docs/a/', GPTBOT));
+    state.x402.down = true;
+    const r = await get('/docs/a/', GPTBOT, { 'PAYMENT-SIGNATURE': signedFor(o) });
+    state.x402.down = false;
+    assert.equal(r.status, 402);
+    assert.doesNotMatch(r.body, new RegExp(MARK));
+  });
+  await check('x402', 'a receipt still works, and a reader is never asked to pay', async () => {
+    const r = await pay('/docs/a/', mint({ resource: '/docs/*', unit_quota: 50, receipt_id: 'rcpt_x402_beside' }));
+    assert.equal(r.status, 200);
+    assert.equal(r.headers['payment-response'], undefined);
+    const reader = await get('/docs/a/');
+    assert.equal(reader.status, 200);
+    assert.equal(reader.headers['payment-required'], undefined);
+  });
+  await check('x402', 'turned off again, the offer is gone', async () => {
+    const out = await submit({ x402_enabled: '' });
+    assert.equal(errors(out), '');
+    assert.equal((await get('/docs/a/', GPTBOT)).headers['payment-required'], undefined);
   });
 
   // ── A price per path ─────────────────────────────────────────────────────

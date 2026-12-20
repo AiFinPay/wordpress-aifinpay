@@ -146,6 +146,17 @@ const unit = [
   ["identity", "the identity header is missing on gate events", "src/WordPress/Api.php", "$headers['AIFP-Gate'] = $identity['AIFP-Gate'];", ""],
   ["identity", "the User-Agent is the old one", "src/WordPress/Api.php", "'user-agent'          => $identity['User-Agent'],", "'user-agent'          => 'AiFinPay-WordPress/' . AIFINPAY_VERSION,"],
   ["identity", "the charge ignores who reads for free", "src/WordPress/Api.php", "GateIdentity::charge( Settings::readers( $settings ) )", "GateIdentity::charge( 'named' )"],
+  // Standard x402 buyers
+  ["x402", "the price is not compared", "src/Core/X402.php", "|| $required['amount'] !== ( $accepted['amount'] ?? null ) ) {", ") {"],
+  ["x402", "the wallet is not compared", "src/Core/X402.php", " || ! $same( $accepted['payTo'] ?? null, $required['payTo'] )", ""],
+  ["x402", "an unverified payment is settled", "src/Core/X402.php", "if ( true !== ( $verified['isValid'] ?? null ) ) {", "if ( false ) {"],
+  ["x402", "a failed settlement opens the page", "src/Core/X402.php", "if ( true !== ( $settled['success'] ?? null ) || ! is_string( $transaction )", "if ( ! is_string( $transaction )"],
+  ["x402", "a settlement on another network opens the page", "src/Core/X402.php", "( isset( $settled['network'] ) && $settled['network'] !== $required['network'] )", "( false )"],
+  ["x402", "one payment opens many calls", "src/Core/ReceiptGate.php", "if ( null === $first ) {", "if ( false ) {"],
+  ["x402", "letter case makes a second payment", "src/Core/ReceiptGate.php", "'x402:' . strtolower( $paid['transaction'] )", "'x402:' . $paid['transaction']"],
+  ["x402", "HEAD pays for an empty answer", "src/Core/ReceiptGate.php", " || 'HEAD' === $request->method", ""],
+  ["x402", "settling has no more time than verifying", "src/WordPress/WpFacilitator.php", "'settle' === $step ? 30 : 10", "10"],
+  ["x402", "a facilitator WordPress will not call is accepted", "src/WordPress/Settings.php", "(?::(?:443|8080))?", "(?::\\d+)?"],
   ["identity", "build metadata is kept", "src/Core/GateIdentity.php", "explode( '+', strtr(", "explode( '#', strtr("],
 ];
 const e2e = [

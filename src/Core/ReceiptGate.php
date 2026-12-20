@@ -24,7 +24,9 @@ final class ReceiptGate {
 		private Meter $meter,
 		private string $api,
 		private string $issuer = Receipt::ISSUER,
-		private ?UseLog $uses = null
+		private ?UseLog $uses = null,
+		private ?X402 $x402 = null,
+		private ?Facilitator $facilitator = null
 	) {}
 
 	/**
@@ -168,14 +170,19 @@ final class ReceiptGate {
 	private function judge( Request $request, string $merchant, ?string $network, string $rule, string $path, string $tier, int $now, bool $spend ): array {
 		$weight    = Pricing::TIER_WEIGHTS[ $tier ];
 		$who       = AgentIdentity::classify( $request );
-		$challenge = function ( string $detail = '' ) use ( &$who, $merchant, $rule, $tier, $weight ): array {
-			return self::result( 402, self::challenge( $merchant, $rule, $tier, $this->api, $detail ), [], [ 'kind' => '402' ] + $who, '402', $weight );
+		$challenge = function ( string $detail = '' ) use ( &$who, $merchant, $rule, $tier, $weight, $path ): array {
+			$offer = null !== $this->x402 && null !== $this->facilitator ? [ X402::PAYMENT_REQUIRED => $this->x402->requiredHeader( $path, $weight, $detail ) ] : [];
+			return self::result( 402, self::challenge( $merchant, $rule, $tier, $this->api, $detail ), $offer, [ 'kind' => '402' ] + $who, '402', $weight );
 		};
 		$forbid    = static fn ( string $detail ): array => self::result( 403, [ 'error' => 'AIFP-403', 'detail' => $detail ], [], null, 'refused' );
 
 		$token = $request->header( 'AIFP-Receipt' );
 		if ( null === $token || '' === $token ) {
-			return $challenge();
+			$signed = $request->header( X402::PAYMENT_SIGNATURE );
+			if ( ! $spend || null === $this->x402 || null === $this->facilitator || null === $signed || '' === $signed || 'HEAD' === $request->method ) {
+				return $challenge();
+			}
+			return $this->standard( $signed, $merchant, $weight, $now, $who, $challenge );
 		}
 		try {
 			$p = $this->verified( $token, $merchant, $now );
@@ -261,6 +268,23 @@ final class ReceiptGate {
 			'paid',
 			$weight
 		);
+	}
+
+	/** A standard x402 buyer: settled first, then one call, once per settled transaction. */
+	private function standard( string $signed, string $merchant, int $weight, int $now, array $who, callable $challenge ): array {
+		$paid = $this->x402->settle( $this->facilitator, $signed, $weight );
+		if ( ! $paid['ok'] ) {
+			return $challenge( $paid['detail'] );
+		}
+		try {
+			$first = $this->meter->spend( $merchant, 'x402:' . strtolower( $paid['transaction'] ), $weight, $weight, $now + X402::SEEN_SECONDS );
+		} catch ( \Throwable ) {
+			return $challenge( 'x402 payment settled but could not be recorded' );
+		}
+		if ( null === $first ) {
+			return $challenge( 'x402 payment was already used' );
+		}
+		return self::result( 200, null, [ X402::PAYMENT_RESPONSE => $paid['header'] ], [ 'kind' => 'serve' ] + $who, 'paid', $weight );
 	}
 
 	/**

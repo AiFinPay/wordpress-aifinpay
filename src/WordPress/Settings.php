@@ -10,6 +10,7 @@ use AiFinPay\Core\About;
 use AiFinPay\Core\Paths;
 use AiFinPay\Core\Pricing;
 use AiFinPay\Core\Unproven;
+use AiFinPay\Core\X402;
 
 /** Plugin settings. Approval and charging host are deliberately not among them. */
 final class Settings {
@@ -33,6 +34,13 @@ final class Settings {
 			'report_traffic'      => true,
 			'country_header'      => 'CF-IPCountry',
 			'network_header'      => '',
+			'x402_enabled'        => false,
+			'x402_pay_to'         => '',
+			'x402_network'        => '',
+			'x402_asset'          => '',
+			'x402_asset_name'     => '',
+			'x402_asset_version'  => '',
+			'x402_facilitator'    => '',
 		];
 	}
 
@@ -59,7 +67,44 @@ final class Settings {
 		// A site saved before this setting existed keeps what it did: named agents pay, everyone else reads.
 		$s['free_readers']      = in_array( $s['free_readers'], Unproven::SETTINGS, true ) ? $s['free_readers'] : Unproven::NAMED;
 		$s['turnstile_sitekey'] = is_string( $s['turnstile_sitekey'] ) && self::validSitekey( $s['turnstile_sitekey'] ) ? $s['turnstile_sitekey'] : '';
+		foreach ( self::X402_FIELDS as $key ) {
+			$s[ $key ] = is_string( $s[ $key ] ) ? $s[ $key ] : '';
+		}
+		// Standard x402 buyers are taken only with every field in place.
+		$s['x402_enabled'] = true === $s['x402_enabled'] && null !== self::x402( [ 'x402_enabled' => true ] + $s );
 		return $s;
+	}
+
+	public const X402_FIELDS = [ 'x402_pay_to', 'x402_network', 'x402_asset', 'x402_asset_name', 'x402_asset_version', 'x402_facilitator' ];
+
+	/** The owner's x402 settings, or null when off or incomplete. */
+	public static function x402( array $settings ): ?X402 {
+		if ( true !== ( $settings['x402_enabled'] ?? false ) || ! self::validFacilitator( (string) $settings['x402_facilitator'] ) ) {
+			return null;
+		}
+		$home = wp_parse_url( home_url() );
+		return X402::from(
+			$settings['x402_pay_to'],
+			$settings['x402_network'],
+			$settings['x402_asset'],
+			$settings['x402_asset_name'],
+			$settings['x402_asset_version'],
+			( $home['scheme'] ?? 'https' ) . '://' . ( $home['host'] ?? '' ) . ( isset( $home['port'] ) ? ':' . $home['port'] : '' )
+		);
+	}
+
+	/** The saved facilitator; a test one only from wp-config.php, only on loopback, only in a local environment. */
+	public static function facilitator( array $settings ): string {
+		if ( defined( 'AIFINPAY_TEST_X402_FACILITATOR' ) && 'local' === wp_get_environment_type()
+			&& preg_match( '~^http://127\.0\.0\.1:[1-9][0-9]{3,4}(/[a-z0-9]+)?$~D', (string) constant( 'AIFINPAY_TEST_X402_FACILITATOR' ) ) ) {
+			return (string) constant( 'AIFINPAY_TEST_X402_FACILITATOR' );
+		}
+		return (string) $settings['x402_facilitator'];
+	}
+
+	/** An https address by name, on a port WordPress lets a site call, with no login or query. */
+	public static function validFacilitator( string $url ): bool {
+		return 1 === preg_match( '#^https://(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?::(?:443|8080))?(?:/[A-Za-z0-9._~/-]*)?$#D', $url ) && strlen( $url ) <= 200;
 	}
 
 	/** A request header the site's own CDN or server sets, by name; empty means none. */
